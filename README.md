@@ -14,7 +14,7 @@ Find the installation files and SHA-256 checksums on the [Releases page](https:/
 | --- | --- | --- |
 | Windows 11 x64 | `GARNET-0.1.1-Windows-x64.zip` | Extract the entire ZIP, then open `GARNET.exe`. |
 | Android 11 or later | `GARNET-0.1.1-Android.apk` | Open the signed APK on an ARM64 or x86-64 device. |
-| iOS and iPadOS 17 or later | `GARNET-0.1.1-iOS-unsigned.ipa` | Import the device IPA in AltStore Classic or sign it with your own provisioning setup. |
+| iOS and iPadOS 17 or later | [GARNET-1.0.1-iOS-unsigned.ipa](https://github.com/sifat1725/GARNET/releases/tag/v1.0.1-ios) | Import the device IPA in AltStore Classic or sign it with your own provisioning setup. |
 
 These are preview builds. Windows uses an unsigned executable, Android uses a local test key, and iOS uses an unsigned ARM64 package. See [validation](VALIDATION.md) for tested behavior and hardware checks still pending.
 
