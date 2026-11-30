@@ -1,0 +1,110 @@
+name: Android APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - name: Prepare source and Flutter
+        run: |
+          set -euo pipefail
+          echo 'dc30bf3b014594c9c230bb618c6495ca35b54ab54a0240f0aa1a056576054434  GARNET-1.0.1-source.zip' | sha256sum -c -
+          unzip -q GARNET-1.0.1-source.zip -d "$RUNNER_TEMP/source"
+          echo "GARNET_PROJECT=$RUNNER_TEMP/source/GARNET" >> "$GITHUB_ENV"
+          flutter_root="$RUNNER_TEMP/garnet-flutter"
+          git clone --depth 1 --branch 3.50.1 https://github.com/flutter/flutter.git "$flutter_root"
+          test "$(git -C "$flutter_root" rev-parse HEAD)" = ae9b586f34a8443573f82ef57c3bf914a908cbf7
+          "$flutter_root/bin/flutter" --version
+          "$flutter_root/bin/flutter" config --jdk-dir "$JAVA_HOME_21_X64"
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
+          echo "$flutter_root/bin" >> "$GITHUB_PATH"
+      - name: Install the Android build dependencies
+        run: |
+          set -euo pipefail
+          sdkmanager="$(command -v sdkmanager || find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -1)"
+          test -x "$sdkmanager"
+          echo "GARNET_SDKMANAGER=$sdkmanager" >> "$GITHUB_ENV"
+          "$sdkmanager" --install 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+      - name: Build FFmpeg for ARM64 and x86-64
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/ffmpeg-9.1-source.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://codeload.github.com/FFmpeg/FFmpeg/tar.gz/refs/tags/n9.1 -o "$archive"
+          echo "0ac7c9b9806b58eda00a528dcba316a2f33d291d949438900efa811d04b051bd  $archive" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/ffmpeg-source"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/ffmpeg-source" --strip-components=1
+          cd "$GARNET_PROJECT"
+          GARNET_MAKE_JOBS="$(nproc)" bash tools/build-android-audio.sh "$RUNNER_TEMP/ffmpeg-source" \
+            "$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64" \
+            "$RUNNER_TEMP/garnet-audio" "$GARNET_PROJECT"
+      - name: Build the Android release APK
+        run: |
+          set -euo pipefail
+          cd "$GARNET_PROJECT"
+          flutter pub get --enforce-lockfile
+          flutter build apk --release --target-platform=android-arm64,android-x64 --no-pub
+          apk="$(find build/app/outputs -type f \( -name app-release.apk -o -name app-release-unsigned.apk \) | sort | head -1)"
+          test -n "$apk"
+          mkdir "$RUNNER_TEMP/garnet-dist"
+          cp "$apk" "$RUNNER_TEMP/garnet-dist/GARNET-1.0.1-Android-unsigned.apk"
+          cd "$RUNNER_TEMP/garnet-dist"
+          sha256sum GARNET-1.0.1-Android-unsigned.apk > GARNET-1.0.1-Android-unsigned.apk.sha256
+      - name: Upload the unsigned APK for local signing
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: GARNET-1.0.1-Android-unsigned
+          path: ${{ runner.temp }}/garnet-dist/
+          if-no-files-found: error
+      - name: Launch the Android build on an x86-64 emulator
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          image='system-images;android-35;google_apis;x86_64'
+          "$GARNET_SDKMANAGER" --install 'emulator' 'platform-tools' "$image"
+          avdmanager="$(dirname "$GARNET_SDKMANAGER")/avdmanager"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/garnet-avds"
+          mkdir "$ANDROID_AVD_HOME"
+          echo no | "$avdmanager" create avd --name garnet-smoke --package "$image" --device pixel_6
+          "$ANDROID_HOME/emulator/emulator" -avd garnet-smoke -no-window -no-audio -no-snapshot \
+            -no-boot-anim -gpu swiftshader_indirect -accel on > "$RUNNER_TEMP/garnet-emulator.log" 2>&1 &
+          emulator_pid=$!
+          adb="$ANDROID_HOME/platform-tools/adb"
+          trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
+          timeout 180 "$adb" wait-for-device
+          for attempt in {1..45}; do
+            if [ "$("$adb" shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then break; fi
+            sleep 3
+          done
+          test "$("$adb" shell getprop sys.boot_completed | tr -d '\r')" = 1
+          keytool -genkeypair -keystore "$RUNNER_TEMP/smoke.p12" -storepass android \
+            -alias smoke -keyalg RSA -keysize 2048 -validity 1 -dname 'CN=GARNET CI smoke test'
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign --ks "$RUNNER_TEMP/smoke.p12" --ks-pass pass:android \
+            --out "$RUNNER_TEMP/garnet-smoke.apk" "$RUNNER_TEMP/garnet-dist/GARNET-1.0.1-Android-unsigned.apk"
+          "$adb" shell input keyevent 82
+          "$adb" install "$RUNNER_TEMP/garnet-smoke.apk"
+          "$adb" shell am start -W -n app.garnet.garnet/.MainActivity | tee "$RUNNER_TEMP/garnet-launch.txt"
+          grep -q 'Status: ok' "$RUNNER_TEMP/garnet-launch.txt"
+          for attempt in {1..8}; do
+            if "$adb" shell uiautomator dump /sdcard/garnet-window.xml >/dev/null 2>&1 &&
+               "$adb" shell cat /sdcard/garnet-window.xml > "$RUNNER_TEMP/garnet-window.xml" &&
+               grep -Eq 'Search your music|Your library|Add folder' "$RUNNER_TEMP/garnet-window.xml"; then
+              "$adb" shell pidof app.garnet.garnet
+              echo 'GARNET opened the library on the Android 15 x86-64 emulator.'
+              exit 0
+            fi
+            sleep 3
+          done
+          "$adb" logcat -d -t 200
+          exit 1
