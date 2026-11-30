@@ -24,7 +24,7 @@ jobs:
           echo "$flutter_root/bin" >> "$GITHUB_PATH"
       - name: Build unsigned device archive
         run: |
-          unzip -q GARNET-0.1.1-source.zip -d "$RUNNER_TEMP/source"
+          unzip -q GARNET-1.0.1-source.zip -d "$RUNNER_TEMP/source"
           cd "$RUNNER_TEMP/source/GARNET"
           bash tools/build-ios-unsigned.sh "$GITHUB_WORKSPACE/dist"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
