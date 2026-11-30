@@ -1,0 +1,33 @@
+name: Unsigned iOS ARM64
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - name: Set up Flutter
+        run: |
+          flutter_root="$RUNNER_TEMP/garnet-flutter"
+          git clone --depth 1 --branch 3.50.1 https://github.com/flutter/flutter.git "$flutter_root"
+          test "$(git -C "$flutter_root" rev-parse HEAD)" = ae9b586f34a8443573f82ef57c3bf914a908cbf7
+          echo "$flutter_root/bin" >> "$GITHUB_PATH"
+      - name: Build unsigned device archive
+        run: |
+          unzip -q GARNET-0.1.1-source.zip -d "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source/GARNET"
+          bash tools/build-ios-unsigned.sh "$GITHUB_WORKSPACE/dist"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: GARNET-iOS-unsigned
+          path: dist/
+          if-no-files-found: error
