@@ -20,6 +20,7 @@ jobs:
           flutter_root="$RUNNER_TEMP/garnet-flutter"
           git clone --depth 1 --branch 3.50.1 https://github.com/flutter/flutter.git "$flutter_root"
           test "$(git -C "$flutter_root" rev-parse HEAD)" = ae9b586f34a8443573f82ef57c3bf914a908cbf7
+          "$flutter_root/bin/flutter" --version
           echo "$flutter_root/bin" >> "$GITHUB_PATH"
       - name: Build unsigned device archive
         run: |
