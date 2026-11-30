@@ -1,0 +1,65 @@
+name: Attach iOS preview
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful Unsigned iOS ARM64 run ID
+        required: true
+        type: string
+
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BUILD_RUN_ID: ${{ inputs.run_id }}
+    steps:
+      - name: Verify and attach the unsigned IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$BUILD_RUN_ID" =~ ^[0-9]+$ ]]
+          repo="$GITHUB_REPOSITORY"
+          run_result="$(gh run view "$BUILD_RUN_ID" --repo "$repo" --json conclusion,workflowName --jq '.workflowName + ":" + .conclusion')"
+          test "$run_result" = 'Unsigned iOS ARM64:success'
+          stage="$RUNNER_TEMP/garnet-ios-preview"
+          gh run download "$BUILD_RUN_ID" --repo "$repo" --name GARNET-iOS-unsigned --dir "$stage"
+          cd "$stage"
+          ipa=GARNET-0.1.1-iOS-unsigned.ipa
+          sha256sum --check "$ipa.sha256"
+          unzip -tq "$ipa"
+          python3 - "$ipa" <<'PY'
+          import plistlib
+          import struct
+          import sys
+          import zipfile
+
+          with zipfile.ZipFile(sys.argv[1]) as archive:
+              app = 'Payload/GARNET.app/'
+              info = plistlib.loads(archive.read(app + 'Info.plist'))
+              assert info['CFBundleIdentifier'] == 'app.garnet.garnet'
+              assert info['CFBundleShortVersionString'] == '0.1.1'
+              assert int(info['MinimumOSVersion'].split('.')[0]) >= 17
+              assert app + 'embedded.mobileprovision' not in archive.namelist()
+              for executable in (info['CFBundleExecutable'], 'Frameworks/GarnetAudio.framework/GarnetAudio'):
+                  with archive.open(app + executable) as binary:
+                      assert struct.unpack('<II', binary.read(8)) == (0xfeedfacf, 0x0100000c)
+          print('Verified the iOS device package, ARM64 binaries, and bundle metadata.')
+          PY
+          upload="$(gh api "repos/$repo/releases" | jq -er 'map(select(.draft and .name == "GARNET 0.1.1 Preview")) | if length == 1 then .[0].upload_url | split("{")[0] else error("Expected exactly one GARNET preview draft") end')"
+          case "$upload" in
+            "https://uploads.github.com/repos/$repo/releases/"*/assets) ;;
+            *) echo 'Unexpected upload endpoint.' >&2; exit 1 ;;
+          esac
+          for file in "$ipa" "$ipa.sha256"; do
+            curl --silent --show-error --fail-with-body --request POST \
+              --header "Authorization: Bearer $GH_TOKEN" \
+              --header 'Content-Type: application/octet-stream' \
+              --data-binary "@$file" "$upload?name=$file" |
+              jq -er 'select(.state == "uploaded") | .name'
+          done
