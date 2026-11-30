@@ -2,12 +2,18 @@ name: Android APK
 
 on:
   workflow_dispatch:
+    inputs:
+      apk_run_id:
+        description: Existing Android APK run ID (leave blank to build)
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 jobs:
   build:
+    if: inputs.apk_run_id == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
@@ -66,13 +72,38 @@ jobs:
           name: GARNET-1.0.1-Android-unsigned
           path: ${{ runner.temp }}/garnet-dist/
           if-no-files-found: error
+
+  smoke:
+    needs: build
+    if: ${{ always() && (needs.build.result == 'success' || inputs.apk_run_id != '') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      APK_RUN_ID: ${{ inputs.apk_run_id || github.run_id }}
+    steps:
+      - name: Retrieve the compiled Android APK
+        run: |
+          set -euo pipefail
+          [[ "$APK_RUN_ID" =~ ^[0-9]+$ ]]
+          test "$(gh run view "$APK_RUN_ID" --repo "$GITHUB_REPOSITORY" --json workflowName --jq .workflowName)" = 'Android APK'
+          dist="$RUNNER_TEMP/garnet-dist"
+          gh run download "$APK_RUN_ID" --repo "$GITHUB_REPOSITORY" --name GARNET-1.0.1-Android-unsigned --dir "$dist"
+          cd "$dist"
+          sha256sum -c GARNET-1.0.1-Android-unsigned.apk.sha256
+          sdkmanager="$(command -v sdkmanager || find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -1)"
+          test -x "$sdkmanager"
+          echo "GARNET_SDKMANAGER=$sdkmanager" >> "$GITHUB_ENV"
       - name: Launch the Android build on an x86-64 emulator
         timeout-minutes: 10
         run: |
           set -euo pipefail
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
-          image='system-images;android-35;google_apis;x86_64'
-          "$GARNET_SDKMANAGER" --install 'emulator' 'platform-tools' "$image"
+          image='system-images;android-30;default;x86_64'
+          "$GARNET_SDKMANAGER" --install 'emulator' 'platform-tools' 'build-tools;36.0.0' "$image"
           avdmanager="$(dirname "$GARNET_SDKMANAGER")/avdmanager"
           export ANDROID_AVD_HOME="$RUNNER_TEMP/garnet-avds"
           mkdir "$ANDROID_AVD_HOME"
@@ -101,10 +132,17 @@ jobs:
                "$adb" shell cat /sdcard/garnet-window.xml > "$RUNNER_TEMP/garnet-window.xml" &&
                grep -Eq 'Search your music|Your library|Add folder' "$RUNNER_TEMP/garnet-window.xml"; then
               "$adb" shell pidof app.garnet.garnet
-              echo 'GARNET opened the library on the Android 15 x86-64 emulator.'
+              echo 'GARNET opened the library on the Android 11 x86-64 emulator.'
               exit 0
             fi
             sleep 3
           done
           "$adb" logcat -d -t 200
           exit 1
+      - name: Show emulator diagnostics on failure
+        if: failure()
+        run: |
+          df -h
+          if test -f "$RUNNER_TEMP/garnet-emulator.log"; then
+            tail -80 "$RUNNER_TEMP/garnet-emulator.log"
+          fi
