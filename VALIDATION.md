@@ -1,8 +1,8 @@
 # GARNET build validation
 
-## iOS 0.1.1 source port
+## iOS 0.1.1
 
-The unsigned device build targets ARM64 on iOS and iPadOS 17 and later. The Windows development host could run shared Dart analysis and tests, but has no Xcode or iOS SDK. The iOS target has no compiled artifact or simulator or device test results from this host.
+The unsigned device build targets ARM64 on iOS and iPadOS 17 and later. GitHub Actions compiled the IPA with Xcode 26.6, then verified the archive, SHA-256 checksum, bundle metadata, and ARM64 executables before attaching it to the preview release. [iOS build](https://github.com/sifat1725/GARNET/actions/runs/46420785157) · [Artifact verification](https://github.com/sifat1725/GARNET/actions/runs/46422099925) · [Preview release](https://github.com/sifat1725/GARNET/releases/tag/v0.1.1)
 
 | Check | Evidence |
 | --- | --- |
@@ -10,7 +10,7 @@ The unsigned device build targets ARM64 on iOS and iPadOS 17 and later. The Wind
 | Native audio buffer | A C++ fixture checked stereo conversion, wraparound, pause reset, underflow padding, and ordering over one million frames transferred between threads. Apple audio APIs were outside the fixture. |
 | Build setup | Parsed the Swift source, Xcode project, and property lists. Shell syntax checks passed, and the FFmpeg download matched the expected SHA-256. The unsigned build script reported the macOS and Xcode requirement on Windows. |
 
-The first Xcode run must confirm the release build, Files import and folder rescan, offline playback and queue restore, background controls, route changes, Audio Lab, and a live download. The device archive requires Apple signing before installation on an iPhone or iPad.
+Simulator and physical device checks still need to cover Files import and folder rescan, offline playback and queue restore, background controls, route changes, Audio Lab, and a live download. AltStore Classic or another Apple provisioning setup can sign the device archive before installation.
 
 ## Android 0.1.1
 

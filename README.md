@@ -29,6 +29,8 @@ Try the downloader with [DIPWALTZ by JP Nyman](https://archive.org/details/clock
 
 ## Source and build notes
 
+The GitHub repository ships the project as a [source archive](https://github.com/sifat1725/GARNET/blob/main/GARNET-0.1.1-source.zip). Extract it before following the build instructions. The release also includes the Git history for the published packages.
+
 - [Build on Windows, Android, and iOS](BUILD.md)
 - [Validation and test coverage](VALIDATION.md)
 - [Third-party notices and corresponding source](THIRD-PARTY.md)
