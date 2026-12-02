@@ -15,16 +15,30 @@ jobs:
   build:
     if: inputs.apk_run_id == ''
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 40
+    permissions:
+      contents: write
     env:
       FLUTTER_SUPPRESS_ANALYTICS: 'true'
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Fetch pinned source from the private release draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ ! -f GARNET-1.0.2-project.zip ]]; then
+            asset="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft and .name == "GARNET 1.0.2") | .assets[] | select(.name == "GARNET-1.0.2-project.zip" and .state == "uploaded") | .id')"
+            [[ "$asset" =~ ^[0-9]+$ ]]
+            gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$asset" > GARNET-1.0.2-project.zip
+          fi
       - name: Prepare source and Flutter
         run: |
           set -euo pipefail
-          echo 'dc30bf3b014594c9c230bb618c6495ca35b54ab54a0240f0aa1a056576054434  GARNET-1.0.1-source.zip' | sha256sum -c -
-          unzip -q GARNET-1.0.1-source.zip -d "$RUNNER_TEMP/source"
+          echo 'c9b680ca9dee8da7944a47e3efc93d448a3b07d769bf2f246653192c8d796aab  GARNET-1.0.2-project.zip' | sha256sum -c -
+          unzip -q GARNET-1.0.2-project.zip -d "$RUNNER_TEMP/source"
           echo "GARNET_PROJECT=$RUNNER_TEMP/source/GARNET" >> "$GITHUB_ENV"
           flutter_root="$RUNNER_TEMP/garnet-flutter"
           git clone --depth 1 --branch 3.50.1 https://github.com/flutter/flutter.git "$flutter_root"
@@ -62,14 +76,24 @@ jobs:
           flutter build apk --release --target-platform=android-arm64,android-x64 --no-pub
           apk="$(find build/app/outputs -type f \( -name app-release.apk -o -name app-release-unsigned.apk \) | sort | head -1)"
           test -n "$apk"
+          python3 - "$apk" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as apk:
+              files = set(apk.namelist())
+              for path in ("garnet-yt-dlp.zip", "garnet_youtube.py", "garnet_android_download.py"):
+                  assert f"assets/{path}" in files, path
+              for abi in ("arm64-v8a", "x86_64"):
+                  for item in ("garnet_native", "python", "qjs", "ffmpeg"):
+                      assert f"lib/{abi}/lib{item}.so" in files, (abi, item)
+          PY
           mkdir "$RUNNER_TEMP/garnet-dist"
-          cp "$apk" "$RUNNER_TEMP/garnet-dist/GARNET-1.0.1-Android-unsigned.apk"
+          cp "$apk" "$RUNNER_TEMP/garnet-dist/GARNET-1.0.2-Android-unsigned.apk"
           cd "$RUNNER_TEMP/garnet-dist"
-          sha256sum GARNET-1.0.1-Android-unsigned.apk > GARNET-1.0.1-Android-unsigned.apk.sha256
+          sha256sum GARNET-1.0.2-Android-unsigned.apk > GARNET-1.0.2-Android-unsigned.apk.sha256
       - name: Upload the unsigned APK for local signing
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: GARNET-1.0.1-Android-unsigned
+          name: GARNET-1.0.2-Android-unsigned
           path: ${{ runner.temp }}/garnet-dist/
           if-no-files-found: error
 
@@ -91,9 +115,9 @@ jobs:
           [[ "$APK_RUN_ID" =~ ^[0-9]+$ ]]
           test "$(gh run view "$APK_RUN_ID" --repo "$GITHUB_REPOSITORY" --json workflowName --jq .workflowName)" = 'Android APK'
           dist="$RUNNER_TEMP/garnet-dist"
-          gh run download "$APK_RUN_ID" --repo "$GITHUB_REPOSITORY" --name GARNET-1.0.1-Android-unsigned --dir "$dist"
+          gh run download "$APK_RUN_ID" --repo "$GITHUB_REPOSITORY" --name GARNET-1.0.2-Android-unsigned --dir "$dist"
           cd "$dist"
-          sha256sum -c GARNET-1.0.1-Android-unsigned.apk.sha256
+          sha256sum -c GARNET-1.0.2-Android-unsigned.apk.sha256
           sdkmanager="$(command -v sdkmanager || find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -1)"
           test -x "$sdkmanager"
           echo "GARNET_SDKMANAGER=$sdkmanager" >> "$GITHUB_ENV"
@@ -122,7 +146,7 @@ jobs:
           keytool -genkeypair -keystore "$RUNNER_TEMP/smoke.p12" -storepass android \
             -alias smoke -keyalg RSA -keysize 2048 -validity 1 -dname 'CN=GARNET CI smoke test'
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign --ks "$RUNNER_TEMP/smoke.p12" --ks-pass pass:android \
-            --out "$RUNNER_TEMP/garnet-smoke.apk" "$RUNNER_TEMP/garnet-dist/GARNET-1.0.1-Android-unsigned.apk"
+            --out "$RUNNER_TEMP/garnet-smoke.apk" "$RUNNER_TEMP/garnet-dist/GARNET-1.0.2-Android-unsigned.apk"
           "$adb" shell input keyevent 82
           "$adb" install "$RUNNER_TEMP/garnet-smoke.apk"
           "$adb" shell am start -W -n app.garnet.garnet/.MainActivity | tee "$RUNNER_TEMP/garnet-launch.txt"
@@ -130,7 +154,9 @@ jobs:
           for attempt in {1..8}; do
             if "$adb" shell uiautomator dump /sdcard/garnet-window.xml >/dev/null 2>&1 &&
                "$adb" shell cat /sdcard/garnet-window.xml > "$RUNNER_TEMP/garnet-window.xml" &&
-               grep -Eq 'Search your music|Your library|Add folder' "$RUNNER_TEMP/garnet-window.xml"; then
+               grep -Eq 'Search your music|Your library|Add folder' "$RUNNER_TEMP/garnet-window.xml" &&
+               grep -Fq 'YouTube Music' "$RUNNER_TEMP/garnet-window.xml" &&
+               grep -Fq 'Downloader' "$RUNNER_TEMP/garnet-window.xml"; then
               "$adb" shell pidof app.garnet.garnet
               echo 'GARNET opened the library on the Android 11 x86-64 emulator.'
               exit 0
