@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -15,6 +15,18 @@ jobs:
       FLUTTER_SUPPRESS_ANALYTICS: 'true'
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Fetch the source from the private release draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ ! -f GARNET-1.0.2-source.zip ]]; then
+            asset="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft and .name == "GARNET 1.0.2") | .assets[] | select(.name == "GARNET-1.0.2-source.zip" and .state == "uploaded") | .id')"
+            [[ "$asset" =~ ^[0-9]+$ ]]
+            gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$asset" > GARNET-1.0.2-source.zip
+          fi
       - name: Prepare pinned source and Flutter
         run: |
           set -euo pipefail
