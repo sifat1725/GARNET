@@ -20,12 +20,12 @@ jobs:
       - name: Download pinned source from the private release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release download v1.0.2 --repo "$GITHUB_REPOSITORY" --pattern 'GARNET-1.0.2-source.zip'
+        run: gh release download v1.0.2 --repo "$GITHUB_REPOSITORY" --pattern 'GARNET-1.0.2-mobile-source.zip'
       - name: Prepare pinned source and Flutter
         run: |
           set -euo pipefail
-          printf '%s\n' '0ce562cac9beb0225341ec632f30364ddd8f11ea83fc7b66aaa2bd7ad95c8c06  GARNET-1.0.2-source.zip' | shasum -a 256 -c -
-          unzip -q GARNET-1.0.2-source.zip -d "$RUNNER_TEMP/source"
+          printf '%s\n' 'f61532c5bf8228211df2e4e885288771a8e7ca6c1db07b1badeb9d410afb1e85  GARNET-1.0.2-mobile-source.zip' | shasum -a 256 -c -
+          unzip -q GARNET-1.0.2-mobile-source.zip -d "$RUNNER_TEMP/source"
           flutter_root="$RUNNER_TEMP/garnet-flutter"
           git clone --depth 1 --branch 3.50.1 https://github.com/flutter/flutter.git "$flutter_root"
           test "$(git -C "$flutter_root" rev-parse HEAD)" = ae9b586f34a8443573f82ef57c3bf914a908cbf7
