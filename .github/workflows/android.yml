@@ -16,24 +16,16 @@ jobs:
     if: inputs.apk_run_id == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    permissions:
-      contents: write
     env:
       FLUTTER_SUPPRESS_ANALYTICS: 'true'
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
-      - name: Fetch pinned source from the private release draft
+      - name: Download pinned source from the private release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          if [[ ! -f GARNET-1.0.2-project.zip ]]; then
-            asset="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft and .name == "GARNET 1.0.2") | .assets[] | select(.name == "GARNET-1.0.2-project.zip" and .state == "uploaded") | .id')"
-            [[ "$asset" =~ ^[0-9]+$ ]]
-            gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$asset" > GARNET-1.0.2-project.zip
-          fi
+        run: gh release download v1.0.2 --repo "$GITHUB_REPOSITORY" --pattern 'GARNET-1.0.2-project.zip'
       - name: Prepare source and Flutter
         run: |
           set -euo pipefail
