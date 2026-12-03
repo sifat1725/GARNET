@@ -117,17 +117,24 @@ jobs:
         run: |
           set -euo pipefail
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
-          image='system-images;android-30;default;x86_64'
+          image='system-images;android-36;default;x86_64'
           "$GARNET_SDKMANAGER" --install 'emulator' 'platform-tools' 'build-tools;36.0.0' "$image"
           avdmanager="$(dirname "$GARNET_SDKMANAGER")/avdmanager"
           export ANDROID_AVD_HOME="$RUNNER_TEMP/garnet-avds"
           mkdir "$ANDROID_AVD_HOME"
           echo no | "$avdmanager" create avd --name garnet-smoke --package "$image" --device pixel_6
           "$ANDROID_HOME/emulator/emulator" -avd garnet-smoke -no-window -no-audio -no-snapshot \
-            -no-boot-anim -gpu software -accel on > "$RUNNER_TEMP/garnet-emulator.log" 2>&1 &
+            -no-boot-anim -gpu swiftshader -accel on > "$RUNNER_TEMP/garnet-emulator.log" 2>&1 &
           emulator_pid=$!
           adb="$ANDROID_HOME/platform-tools/adb"
-          trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
+          stop_emulator() {
+            local status=$?
+            if ((status != 0)); then
+              timeout 15 "$adb" logcat -b crash -b main -b system -d -t 250 || true
+            fi
+            kill "$emulator_pid" 2>/dev/null || true
+          }
+          trap stop_emulator EXIT
           timeout 180 "$adb" wait-for-device
           for attempt in {1..45}; do
             if [ "$("$adb" shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then break; fi
@@ -139,23 +146,22 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign --ks "$RUNNER_TEMP/smoke.p12" --ks-pass pass:android \
             --out "$RUNNER_TEMP/garnet-smoke.apk" "$RUNNER_TEMP/garnet-dist/GARNET-1.0.2-Android-unsigned.apk"
           "$adb" shell input keyevent 82
-          "$adb" install "$RUNNER_TEMP/garnet-smoke.apk"
-          "$adb" shell am start -W -n app.garnet.garnet/.MainActivity | tee "$RUNNER_TEMP/garnet-launch.txt"
-          grep -q 'Status: ok' "$RUNNER_TEMP/garnet-launch.txt"
-          for attempt in {1..8}; do
-            if "$adb" shell uiautomator dump /sdcard/garnet-window.xml >/dev/null 2>&1 &&
+          timeout 90 "$adb" install --no-incremental "$RUNNER_TEMP/garnet-smoke.apk"
+          timeout 30 "$adb" shell am start -n app.garnet.garnet/.MainActivity
+          for attempt in {1..12}; do
+            if "$adb" shell uiautomator dump /sdcard/garnet-window.xml | grep -Fq 'dumped to:' &&
                "$adb" shell cat /sdcard/garnet-window.xml > "$RUNNER_TEMP/garnet-window.xml" &&
                grep -Eq 'Search your music|Your library|Add folder' "$RUNNER_TEMP/garnet-window.xml" &&
                grep -Fq 'YouTube Music' "$RUNNER_TEMP/garnet-window.xml" &&
                grep -Fq 'Downloader' "$RUNNER_TEMP/garnet-window.xml"; then
               "$adb" shell pidof app.garnet.garnet
-              echo 'GARNET opened the library on the Android 11 x86-64 emulator.'
+              echo 'GARNET opened the library on the Android 16 x86-64 emulator.'
               python3 .github/workflows/smoke-android-inspect.py "$adb"
               exit 0
             fi
             sleep 3
           done
-          "$adb" logcat -d -t 200
+          echo "GARNET did not reach the library screen." >&2
           exit 1
       - name: Show emulator diagnostics on failure
         if: failure()
