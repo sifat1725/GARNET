@@ -100,11 +100,6 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
-      - name: Extract the Android inspection regression test
-        run: |
-          set -euo pipefail
-          echo 'c904b233ec9755052648230b1cfcd0a48713e8f1086743a5fa44bfeae51dae71  GARNET-1.0.2-android-source.zip' | sha256sum -c -
-          unzip -p GARNET-1.0.2-android-source.zip GARNET/tools/smoke-android-inspect.py > "$RUNNER_TEMP/garnet-inspect.py"
       - name: Retrieve the compiled Android APK
         run: |
           set -euo pipefail
@@ -129,7 +124,7 @@ jobs:
           mkdir "$ANDROID_AVD_HOME"
           echo no | "$avdmanager" create avd --name garnet-smoke --package "$image" --device pixel_6
           "$ANDROID_HOME/emulator/emulator" -avd garnet-smoke -no-window -no-audio -no-snapshot \
-            -no-boot-anim -gpu swiftshader_indirect -accel on > "$RUNNER_TEMP/garnet-emulator.log" 2>&1 &
+            -no-boot-anim -gpu software -accel on > "$RUNNER_TEMP/garnet-emulator.log" 2>&1 &
           emulator_pid=$!
           adb="$ANDROID_HOME/platform-tools/adb"
           trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
@@ -155,7 +150,7 @@ jobs:
                grep -Fq 'Downloader' "$RUNNER_TEMP/garnet-window.xml"; then
               "$adb" shell pidof app.garnet.garnet
               echo 'GARNET opened the library on the Android 11 x86-64 emulator.'
-              python3 "$RUNNER_TEMP/garnet-inspect.py" "$adb"
+              python3 .github/workflows/smoke-android-inspect.py "$adb"
               exit 0
             fi
             sleep 3
