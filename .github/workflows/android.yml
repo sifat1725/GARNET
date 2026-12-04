@@ -117,14 +117,22 @@ jobs:
         run: |
           set -euo pipefail
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
-          image='system-images;android-36;default;x86_64'
-          "$GARNET_SDKMANAGER" --install 'emulator' 'platform-tools' 'build-tools;36.0.0' "$image"
+          image='system-images;android-30;default;x86_64'
+          "$GARNET_SDKMANAGER" --install 'platform-tools' 'build-tools;36.0.0' "$image"
+          # Keep the hosted emulator reproducible across Android SDK updates.
+          archive="$RUNNER_TEMP/android-emulator.zip"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://dl.google.com/android/repository/emulator-linux_x64-15507667.zip -o "$archive"
+          echo "1eade4cf2df6ea8eeead4902c635897ba12aaa32aac4389eaae0fdb498a5b830  $archive" | sha256sum -c -
+          unzip -q "$archive" -d "$RUNNER_TEMP/android-emulator"
+          emulator="$RUNNER_TEMP/android-emulator/emulator/emulator"
+          "$emulator" -version
           avdmanager="$(dirname "$GARNET_SDKMANAGER")/avdmanager"
           export ANDROID_AVD_HOME="$RUNNER_TEMP/garnet-avds"
           mkdir "$ANDROID_AVD_HOME"
           echo no | "$avdmanager" create avd --name garnet-smoke --package "$image" --device pixel_6
-          "$ANDROID_HOME/emulator/emulator" -avd garnet-smoke -no-window -no-audio -no-snapshot \
-            -no-boot-anim -gpu swangle -accel on -memory 2560 -cores 2 > "$RUNNER_TEMP/garnet-emulator.log" 2>&1 &
+          "$emulator" -avd garnet-smoke -no-window -no-audio -no-snapshot \
+            -no-boot-anim -gpu swiftshader -feature -Vulkan -accel on -memory 2048 -cores 2 > "$RUNNER_TEMP/garnet-emulator.log" 2>&1 &
           emulator_pid=$!
           adb="$ANDROID_HOME/platform-tools/adb"
           stop_emulator() {
@@ -161,13 +169,18 @@ jobs:
           # Use the release engine's Skia backend on the hosted emulator.
           timeout 30 "$adb" shell am start -n app.garnet.garnet/.MainActivity --ez enable-impeller false
           for attempt in {1..12}; do
+            if ! kill -0 "$emulator_pid" 2>/dev/null; then
+              echo "The Android Emulator exited before GARNET reached its library." >&2
+              wait "$emulator_pid"
+              exit 1
+            fi
             if "$adb" shell uiautomator dump /sdcard/garnet-window.xml | grep -Fq 'dumped to:' &&
                "$adb" shell cat /sdcard/garnet-window.xml > "$RUNNER_TEMP/garnet-window.xml" &&
                grep -Eq 'Search your music|Your library|Add folder' "$RUNNER_TEMP/garnet-window.xml" &&
                grep -Fq 'YouTube Music' "$RUNNER_TEMP/garnet-window.xml" &&
                grep -Fq 'Downloader' "$RUNNER_TEMP/garnet-window.xml"; then
               "$adb" shell pidof app.garnet.garnet
-              echo 'GARNET opened the library on the Android 16 x86-64 emulator.'
+              echo 'GARNET opened the library on the Android 11 x86-64 emulator.'
               python3 .github/workflows/smoke-android-inspect.py "$adb"
               exit 0
             fi
