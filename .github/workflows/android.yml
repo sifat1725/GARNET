@@ -124,13 +124,17 @@ jobs:
           mkdir "$ANDROID_AVD_HOME"
           echo no | "$avdmanager" create avd --name garnet-smoke --package "$image" --device pixel_6
           "$ANDROID_HOME/emulator/emulator" -avd garnet-smoke -no-window -no-audio -no-snapshot \
-            -no-boot-anim -gpu swiftshader -accel on > "$RUNNER_TEMP/garnet-emulator.log" 2>&1 &
+            -no-boot-anim -gpu swangle -accel on -memory 2560 -cores 2 > "$RUNNER_TEMP/garnet-emulator.log" 2>&1 &
           emulator_pid=$!
           adb="$ANDROID_HOME/platform-tools/adb"
           stop_emulator() {
             local status=$?
             if ((status != 0)); then
-              timeout 15 "$adb" logcat -b crash -b main -b system -d -t 250 || true
+              timeout 15 "$adb" shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' || true
+              timeout 15 "$adb" logcat -b crash -d || true
+              timeout 15 "$adb" logcat -b main -b system -d | grep -Ei 'garnet|flutter|AndroidRuntime' | tail -100 || true
+              timeout 15 "$adb" shell uiautomator dump /sdcard/garnet-failure.xml >/dev/null 2>&1 || true
+              timeout 15 "$adb" shell cat /sdcard/garnet-failure.xml || true
             fi
             kill "$emulator_pid" 2>/dev/null || true
           }
@@ -145,9 +149,17 @@ jobs:
             -alias smoke -keyalg RSA -keysize 2048 -validity 1 -dname 'CN=GARNET CI smoke test'
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign --ks "$RUNNER_TEMP/smoke.p12" --ks-pass pass:android \
             --out "$RUNNER_TEMP/garnet-smoke.apk" "$RUNNER_TEMP/garnet-dist/GARNET-1.0.2-Android-unsigned.apk"
-          "$adb" shell input keyevent 82
           timeout 90 "$adb" install --no-incremental "$RUNNER_TEMP/garnet-smoke.apk"
-          timeout 30 "$adb" shell am start -n app.garnet.garnet/.MainActivity
+          "$adb" shell input keyevent KEYCODE_WAKEUP
+          "$adb" shell wm dismiss-keyguard
+          "$adb" shell wm size 1080x1920
+          "$adb" shell wm density 320
+          "$adb" shell settings put global window_animation_scale 0
+          "$adb" shell settings put global transition_animation_scale 0
+          "$adb" shell settings put global animator_duration_scale 0
+          "$adb" logcat -b main -b system -b crash -c
+          # Use the release engine's Skia backend on the hosted emulator.
+          timeout 30 "$adb" shell am start -n app.garnet.garnet/.MainActivity --ez enable-impeller false
           for attempt in {1..12}; do
             if "$adb" shell uiautomator dump /sdcard/garnet-window.xml | grep -Fq 'dumped to:' &&
                "$adb" shell cat /sdcard/garnet-window.xml > "$RUNNER_TEMP/garnet-window.xml" &&
