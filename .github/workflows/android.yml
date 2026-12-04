@@ -117,6 +117,8 @@ jobs:
         run: |
           set -euo pipefail
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libpulse0
           image='system-images;android-30;default;x86_64'
           "$GARNET_SDKMANAGER" --install 'platform-tools' 'build-tools;36.0.0' "$image"
           # Keep the hosted emulator reproducible across Android SDK updates.
